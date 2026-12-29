@@ -24,8 +24,16 @@ const historyTool={
 }
 async function safeLoad(load,args){
   try{return {data:await load(args)}}catch(e){
-    return {error:e.message==='auth'?'小米认证失败，请本人检查授权。':
-      e.message==='pagination'?'分页未完成，请缩短日期范围重试。':unavailable}
+    const reasons=new Map([
+      ['auth','小米认证失败，请本人检查授权。'],
+      ['pagination','分页未完成，请缩短日期范围重试。'],
+      ['timeout','网络超时，请稍后刷新。'],
+      ['limited','请求受限，请稍后再试。'],
+      ['conflict','授权状态刚刚更新，请刷新重试。'],
+      ['exchange','小米会话交换未完成，请稍后再试。'],
+      ['cloud','小米云端响应异常，请稍后再试。']
+    ])
+    return {error:reasons.get(e.message)??unavailable}
   }
 }
 const unavailable='暂时无法读取小米云。请稍后刷新，若持续失败请检查授权。'

@@ -64,7 +64,7 @@ test('empty vault and invalid enrollment stop before login',async t=>{
   assert.equal(spy.mock.callCount(),0)
 })
 
-import {wire} from './cloud.mjs'
+import {wire,read} from './cloud.mjs'
 test('one enrollment, conditional vault, fresh exchange and three empty reads',async t=>{
   const text=new TextEncoder()
   const secret=crypto.getRandomValues(new Uint8Array(32))
@@ -136,5 +136,23 @@ test('daily deployment rejects setup routes even with an old environment',async(
   for(const route of ['enroll','paths','probe']){
     const res=await live.fetch(new Request('https://example.org/'+route,{method:'POST',headers:{'X-Probe':'1'}}),{ENROLL_KEY:'fixture'})
     assert.equal(res.status,404)
+  }
+})
+
+test('transient data reads retry once with fresh signature, never on denial or throttling',async t=>{
+  const session={secret:new Uint8Array(32),agent:'test',cookie:'fixture'}
+  const run=()=>read(session,'steps',0,10,'https://hlth.io.mi.com/')
+  let status
+  const attempts=[]
+  t.mock.method(globalThis,'fetch',async(_,opts)=>{
+    attempts.push(new URLSearchParams(opts.body).get('_nonce'))
+    if(!status)throw new DOMException('timeout','TimeoutError')
+    return new Response(null,{status})
+  })
+  for(status of [0,502,503,504,401,403,429,500]){
+    attempts.length=0
+    await assert.rejects(run())
+    assert.equal(attempts.length,[0,502,503,504].includes(status)?2:1)
+    assert.equal(new Set(attempts).size,attempts.length)
   }
 })
