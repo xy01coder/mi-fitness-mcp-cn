@@ -55,6 +55,7 @@ export async function dashboard(req,env,load) {
   const {pathname,origin}=new URL(req.url)
   const owner=!!env.OWNER_EMAIL && !!req.headers.get('oai-authenticated-user-id') &&
     req.headers.get('oai-authenticated-user-email')?.toLowerCase()===env.OWNER_EMAIL
+  if(req.headers.has('origin')&&req.headers.get('origin')!==origin)return respond({},403)
   if(req.method==='POST' && pathname==='/mcp') return rpc(req,owner,load)
   if(!owner) return respond({error:'仅限站主访问'},403)
   if(req.method==='GET' && pathname==='/') return shell()

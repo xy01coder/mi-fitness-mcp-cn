@@ -1,3 +1,4 @@
+import {normalize} from './health.mjs'
 // Wire format from MiFitnessCloudAdapter. Only use the legacy cipher for
 // Xiaomi protocol interoperability inside TLS, never for our own storage.
 const enc = new TextEncoder()
@@ -114,57 +115,24 @@ export async function read(session,key,start,end,cnRead) {
     return sport?{...body.result,data_list:body.result?.sport_records}:body.result
   })
 }
-function number(v) {
-  if(v==null || v==='') return null
-  requireOk(typeof v==='number'|| typeof v==='string' && /^-?\d+(\.\d+)?$/.test(v))
-  requireOk(Number.isFinite(Number(v)))
-  return Number(v)
-}
 export function summary({steps,heart_rate,weight},start,now) {
-  const buckets=new Map()
-  let min=null,max=null,kg=null,fat=null,weighed=null
-  for(const list of [steps,heart_rate,weight]){
-    for(const row of list){
-      if(row.value==null || row.value==='') continue
-      const value=typeof row.value==='string'?JSON.parse(row.value):row.value
-      if(value===null) continue
-      requireOk(typeof value==='object' && !Array.isArray(value))
-      const time=number(list===steps && value.time ? value.time : row.time)
-      requireOk(Number.isSafeInteger(time))
-      if(time>now || time<(list===weight?start-6*86400:start)) continue
-      if(list===steps){
-        const n=number(value.steps)
-        if(n===null || n<0) continue
-        requireOk(Number.isSafeInteger(n))
-        const id=Math.floor(time/1800),sid=String(row.sid||'')
-        if(!buckets.has(id)) buckets.set(id,new Map())
-        const sources=buckets.get(id)
-        sources.set(sid,(sources.get(sid)||0)+n)
-      } else if(list===heart_rate){
-        const bpm=number(value.bpm)
-        if(!(bpm>0)) continue
-        requireOk(Number.isInteger(bpm))
-        min=Math.min(min??bpm,bpm)
-        max=Math.max(max??bpm,bpm)
-      } else {
-        const w=number(value.weight)
-        if(!(w>0) || time<=weighed) continue
-        weighed=time
-        kg=w
-        const f=number(value.body_fat_rate)
-        fat=f>0 && f<=100?f:null
-      }
-    }
-  }
-  let total=0
+  const buckets=normalize('activity',{steps,calories:[]},start,now)
+  const heart=normalize('heart',{heart_rate,resting_heart_rate:[]},start,now)
+  const body=normalize('body',{weight},start-6*86400,now).at(-1)
   const hourly=Array(24).fill(null)
-  for(const [bucket,sources] of buckets){
-    const hour=Math.floor((bucket*1800-start)/3600)
-    const n=Math.max(...sources.values())
-    hourly[hour]=(hourly[hour]??0)+n
-    total+=n
+  let total=null,min=null,max=null
+  for(const bucket of buckets){
+    if(bucket.steps==null)continue
+    const hour=Number(bucket.bucket_start.slice(11,13))
+    hourly[hour]=(hourly[hour]??0)+bucket.steps
+    total=(total??0)+bucket.steps
   }
-  return {steps:buckets.size?total:null,min,max,kg,fat,weighed,hourly}
+  for(const {bpm} of heart){
+    min=Math.min(min??bpm,bpm)
+    max=Math.max(max??bpm,bpm)
+  }
+  return {steps:total,min,max,kg:body?.weight_kg??null,fat:body?.body_fat_pct??null,
+    weighed:body?Date.parse(body.timestamp)/1000:null,hourly}
 }
 
 const record='private/authorization-v1'

@@ -59,7 +59,7 @@ test('range HTTP and MCP validate before cloud access, errors redact details',as
   const load=async args=>{count++;return queryHealth(async k=>input[k],args)}
   const request=(path,headers,body,fn=load)=>dashboard(new Request(origin+path,{method:'POST',headers,body:JSON.stringify(body)}),env,fn)
   const headers={...owner,origin,'X-Read':'range'}
-  assert.equal((await request('/health',{...headers,origin:'https://evil.example'},q)).status,404)
+  assert.equal((await request('/health',{...headers,origin:'https://evil.example'},q)).status,403)
   assert.equal((await request('/health',{},q)).status,403)
   const call={jsonrpc:'2.0',id:5,method:'tools/call',params:{name:'read_health_range',arguments:q}}
   assert.equal((await (await request('/mcp',{},call)).json()).error.code,-32001)
@@ -69,4 +69,28 @@ test('range HTTP and MCP validate before cloud access, errors redact details',as
   assert.deepEqual(JSON.parse(result.content[0].text).rows,data.rows)
   const fail=await request('/mcp',owner,call,async()=>{throw Error('private')})
   assert.doesNotMatch(await fail.text(),/private/)
+})
+
+import {summary} from './cloud.mjs'
+test('daily and range agree on duplicate activity and revised heart samples',async()=>{
+  const data={...input,steps:[row({steps:10}),row({steps:10})],heart_rate:[row({bpm:70}),row({bpm:120})]}
+  const old=summary(data,start,start+1)
+  const [a]=(await queryHealth(async k=>data[k],q)).rows
+  assert.deepEqual([old.steps,old.min,old.max,old.kg,old.fat],[a.steps,a.min_heart_rate,a.max_heart_rate,a.weight_kg,a.body_fat_pct])
+  assert.deepEqual([old.steps,old.min,old.max],[10,120,120])
+})
+test('invalid sleep cannot suppress other daily metrics',async()=>{
+  for(const value of ['{',{bedtime:start-900,items:{}},{bedtime:start-900,items:[null]}]){
+    const result=await queryHealth(async k=>k==='sleep'?[{time:start,value}]:input[k],q)
+    assert.deepEqual(result.unavailable,['sleep'])
+    assert.equal(result.rows[0].steps,2)
+  }
+})
+test('overlap across midnight uses padded dates consistently',async()=>{
+  const t=start+86400
+  const sleep=[row({bedtime:t-3600,awake_duration:0},t-900),row({bedtime:t-1800,awake_duration:0},t+2700)]
+  const read=async k=>k==='sleep'?sleep:[]
+  const both=await queryHealth(read,q)
+  assert.deepEqual(both.rows.map(r=>r.total_sleep_minutes),[null,75])
+  for(const r of both.rows)assert.deepEqual((await queryHealth(read,{...q,start_date:r.date,end_date:r.date})).rows[0],r)
 })

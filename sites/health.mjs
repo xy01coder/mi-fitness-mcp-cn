@@ -164,11 +164,20 @@ export function normalize(category,raw,start,end){
     const t=seconds(({sleep:v.wake_up_time||v.device_wake_up_time||v.out_bed_timestamp,
       workouts:v.start_time,abnormal_heart_beat:v.start_time,resting_heart_rate:v.date_time,
       spo2:v.time,stress:v.time})[key]||r.time)
-    if(t<start||t>end)continue
+    if(category==='sleep'?(t<start-day||t>end+day):(t<start||t>end))continue
     const row=measurement(key,r,v,t)
     if(!row)continue
     const id=key+':'+(row.sleep_id??t)+':'+(row.activity_type??'')
     rows.set(id,{...row,date:date(t)})
+  }
+  if(category==='sleep'){
+    const nights=[...rows.values()]
+    // Compare against the padded window before filtering by wake date.
+    for(const n of nights){
+      n.overlap_excluded=nights.some(p=>p!==n&&n.start_at<p.end_at&&p.start_at<n.end_at&&
+        (p.duration_minutes>n.duration_minutes||(p.duration_minutes===n.duration_minutes&&p.start_at<n.start_at)))
+    }
+    return nights.filter(n=>n.end_at>=stamp(start)&&n.end_at<=stamp(end)).sort((a,b)=>a.end_at.localeCompare(b.end_at))
   }
   const time=r=>r.timestamp??r.end_at??r.start_at
   return [...rows.values()].sort((a,b)=>time(a).localeCompare(time(b)))
@@ -183,7 +192,7 @@ function dailyRow(date,groups){
   const nights=[],stages={}
   let excluded=0
   for(const n of [...rows('sleep')].sort((a,b)=>b.duration_minutes-a.duration_minutes)){
-    if(nights.some(p=>n.start_at<p.end_at&&p.start_at<n.end_at)){excluded++;continue}
+    if(n.overlap_excluded){excluded++;continue}
     nights.push(n)
     for(const {stage,minutes} of n.stages)stages[stage]=(stages[stage]??0)+minutes
   }
@@ -218,15 +227,15 @@ export async function queryHealth(read,q,now=Math.floor(Date.now()/1000)){
   let rows
   for(const category of daily?Object.keys(domains):[q.category]){
     const raw={}
+    for(const key of domains[category]){
+      raw[key]=await read(key,key==='sleep'?start-day:start,Math.min(now,key==='sleep'?end+2*day:end))
+    }
     try{
-      for(const key of domains[category]){
-        raw[key]=await read(key,key==='sleep'?start-day:start,Math.min(now,key==='sleep'?end+2*day:end))
-      }
       rows=normalize(category,raw,start,Math.min(now,end))
       if(daily)groups[category]=Map.groupBy(rows,r=>r.date)
     }catch(error){
-      // Network, authentication and pagination errors must terminate the request.
-      if(!daily||error.message!=='invalid record')throw error
+      // Only isolate malformed records. Transport failures propagate above.
+      if(!daily)throw error
       missing.push(category)
     }
   }
