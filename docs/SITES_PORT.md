@@ -48,3 +48,11 @@
 - 保留原站主网关及 MCP 协议版本。新增 POST /health（同源、X-Read 为 range）与只读工具 read_health_range 共用参数和结果。category 为表中八类之一或 daily，start_date 和 end_date 为 YYYY-MM-DD，offset 可选，默认 0。例子见 sites/health.test.mjs。
 - rows 按日期递增，total 是本次查询的总数，单页 400 行，next_offset 为 null 表示结束。每次都会重新读取，迟到上传可能改变分页，应按较小日期范围重查。queried_at 是查询时间，measured_at 和 timestamp 才是测量时间。daily.counts 是每类规范化行数；缺测值不补 0。单类格式错误记录在 unavailable，分页和网络错误中止。睡眠重叠保留较长会话，标记排除数，缺少清醒证据与分期时不推算净睡。
 - 时间窗口内有效日等权统计活动、压力、静息心率等。普通心率与静息样本分离。activity 的 sample_minutes 是获选来源有记录的不同分钟数。睡眠明细含每段分钟，不含原始载荷。异常事件仅供查看。
+
+## 构建与验收入口
+
+- Node 22 执行 `node --test sites/*.test.mjs` 和 `mkdir -p dist && node sites/build.mjs > dist/worker.mjs && node --check dist/worker.mjs`。生产入口是构建后的单文件，不能单独部署 live.mjs。保留 OWNER_EMAIL、VAULT_KEY、BUCKET 及 MCP 能力，禁止携带 ENROLL_KEY。仅限站主网关，保持原身份注入和服务凭证策略。
+- `node sites/preview.mjs` 在随机回环端口用合成记录预览 /dashboard/，无真实授权。该脚本模拟身份，禁止作为部署入口。检查五个页签、16 个趋势指标、日周月汇总、睡眠时间线、九类明细和分页、明暗主题、自定义区间以及年度热力图。关闭预览后检查端口释放。
+- build.mjs 仅读取白名单资源。复用本分支 web_assets 的五个视图及 report.js、CSS、图表库和 annual/renderer.py 的样式和交互。切除本机操作，使用 web/api.js 将原页面请求映射为串行七天分段、同页内存复用，web/stats.js 在站主页面内计算比较和报告。上游升级后重点核查构建裁剪锚点及前端接口结构。
+- 站内查看限定。移除下载、打印、剪贴板摘要和离线海报。年度报告由站主点击后按年查询，按有效日展示七章与月图，保留热力图、主题和动效控制，未移植基于全库的画像和叙事。全年最多 53 段，每段十路源查询另加登录及分页，尚未验证长区间生产耗时或限流。上游失败暂停查询，不自动重试。
+- 日常与历史共用活动、心率和体成分去重。精确重复活动只计一次，同秒同类心率修订保留末条。跨日睡眠先用扩展窗口识别重叠，长会话优先，短会话保留明细并标记 overlap_excluded，避免在两天重复统计。局部重叠可能低估时长。跨页请求之间没有快照保证。

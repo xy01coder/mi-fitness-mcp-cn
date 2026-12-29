@@ -51,14 +51,21 @@ async function rpc(req,owner,load) {
   return reply({isError:!data,content:[{type:'text',text:data?JSON.stringify(range?data:report(data)):reason??unavailable}]})
 }
 
-export async function dashboard(req,env,load) {
+export async function dashboard(req,env,load,assets=null) {
   const {pathname,origin}=new URL(req.url)
   const owner=!!env.OWNER_EMAIL && !!req.headers.get('oai-authenticated-user-id') &&
     req.headers.get('oai-authenticated-user-email')?.toLowerCase()===env.OWNER_EMAIL
   if(req.headers.has('origin')&&req.headers.get('origin')!==origin)return respond({},403)
   if(req.method==='POST' && pathname==='/mcp') return rpc(req,owner,load)
   if(!owner) return respond({error:'仅限站主访问'},403)
-  if(req.method==='GET' && pathname==='/') return shell()
+  if(req.method==='GET' && pathname==='/') return shell(!!assets)
+  if(assets && req.method==='GET' && pathname.startsWith('/dashboard/')){
+    const file=pathname.slice('/dashboard/'.length)||'index.html'
+    if(!Object.hasOwn(assets,file))return respond({},404)
+    const type={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'}[file.split('.').pop()]
+    return new Response(assets[file],{headers:{...privateHeaders,'Content-Type':type+'; charset=utf-8',
+      'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}})
+  }
   if(req.method==='POST' && pathname==='/health' && req.headers.get('origin')===origin &&
     req.headers.get('X-Read')==='range'){
     const args=await req.json().catch(()=>null)
@@ -74,7 +81,7 @@ export async function dashboard(req,env,load) {
   return respond({},404)
 }
 
-export function shell(){
+export function shell(full=false){
   const nonce=crypto.randomUUID().replaceAll('-','')
   return new Response(`<!doctype html><html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -95,7 +102,7 @@ section b{display:block;margin-top:.7rem}section h2{color:#496478}section>div:fi
 footer{flex-wrap:wrap}#status{margin-top:.4rem;color:#496478;font-size:.93rem}
 @media(max-width:740px){main{padding:1.5rem 1rem}section{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}section>div{padding:1.1rem}section>div:first-child{grid-column:1/-1}section b{font-size:2.05rem}article .row{gap:.4rem}article small{font-size:.86rem}svg{height:108px}}
 </style></head><body><main>
-<header><h1>今日运动健康</h1><button id="refresh">刷新</button></header>
+<header><h1>今日运动健康</h1>${full?'<a href="/dashboard/">完整看板</a>':''}<button id="refresh">刷新</button></header>
 <p id="status" role="status">正在读取小米云…</p>
 <article><div class="row"><h2>今日步数</h2><small id="detail">每小时步数</small></div>
 <b id="steps">—</b> 步
