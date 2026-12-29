@@ -1,3 +1,4 @@
+import {verify} from './cloud.mjs'
 // Derived from the upstream QR flow. No login poll or user data in this probe.
 const headers = {'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff',
   'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'"}
@@ -59,12 +60,48 @@ async function storage(env) {
   return await env.BUCKET.head(name) === null ? 'verified-clean' : 'cleanup-required'
 }
 
+const login = 'https://account.xiaomi.com/pass/serviceLogin?_json=true&sid=miothealth'
+const cnRead = 'https://hlth.io.mi.com/app/v1/data/get_fitness_data_by_time'
+
+// No credentials, redirects, invented account details or time ranges.
+async function preflight(url) {
+  const account = url === login
+  const options = {redirect:'manual', signal:AbortSignal.timeout(12000),
+    headers:{'User-Agent':agent}}
+  if (!account) {
+    options.method = 'POST'
+    options.headers['Content-Type'] = 'application/x-www-form-urlencoded'
+    options.body = ''
+  }
+  try {
+    const r = await fetch(url, options)
+    const result = {http:r.status}
+    if (r.status >= 300 && r.status < 400) return result
+    let body
+    try {
+      body = JSON.parse((await r.text()).replace(/^&&&START&&&/,''))
+    } catch { return result }
+    if (Number.isSafeInteger(body?.code)) result.code = body.code
+    if (account) result.challenge = typeof body?._sign === 'string' && !!body._sign
+    return result
+  } catch { return {http:null} }
+}
+
+export async function checkPaths() {
+  const account = await preflight(login)
+  const healthCN = await preflight(cnRead)
+  return {account,healthCN}
+}
+
 export default {
   async fetch(req,env) {
-    if (req.method !== 'POST' || new URL(req.url).pathname !== '/probe' ||
+    if (req.method !== 'POST' || !['/paths','/probe','/enroll','/verify'].includes(new URL(req.url).pathname) ||
         req.headers.has('origin') || req.headers.has('oai-authenticated-user-id') ||
         req.headers.get('X-Probe') !== '1')
       return new Response('仅供私有服务验证，未开放扫码。',{status:403, headers})
+    if (new URL(req.url).pathname === '/paths') return Response.json(await checkPaths(),{headers})
+    if (['/enroll','/verify'].includes(new URL(req.url).pathname))
+      return Response.json(await verify(req,env,agent,login,cnRead),{headers})
     const [qr,vault] = await Promise.all([probe().catch(()=> 'unavailable'),storage(env).catch(()=> 'unverified')])
     return Response.json({qr,vault},{headers})
   }

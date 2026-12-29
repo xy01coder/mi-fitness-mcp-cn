@@ -1,12 +1,18 @@
-# 私有 Worker 连通性验证
+# 中国区只读验证
 
-基于 v1.1.1 的 auth/qr_login.py。只允许站主私有部署，依赖 Sites 网关验证服务凭证。站点身份与运行配置放在独立私有托管目录，保留 MIT 许可。
+基线为上游 v1.1.1 的认证和健康云适配器。只在 Sites 仅限站主访问的网关后运行。私有部署目录和公开代码分离。禁止将站点身份、服务密钥、登录态、二维码、原始响应或个人数据放入源码或日志。
 
-- 入口 worker.mjs，R2 绑定 BUCKET，运行时秘密 VAULT_KEY 为随机 32 字节的 Base64。只用随机内容验证 AES-GCM 存储和清理，不保留票据，不轮询登录，不读取用户数据。
-- 服务调用 POST /probe，附 X-Probe: 1。拒绝浏览器来源及用户身份请求。自定义请求头不用于身份认证。
-- 仅 cn 继续检查图片。mismatch 为已知非中国区，conflict 为多种标记，unknown 为未确认，均停止。verified-clean 只证明本次写入、读取和清除成功。
-- 本地测试用 node --test sites/worker.test.mjs。备选环境用 Node 22 执行以下命令仅检查票据，不使用存储或账号。
+## 操作边界
 
-```sh
-node --input-type=module -e 'import worker from "./sites/worker.mjs"; const r=await worker.fetch(new Request("https://example.org/probe",{method:"POST",headers:{"X-Probe":"1"}}),{}); console.log((await r.json()).qr)'
-```
+- 网关必须校验服务凭证。Worker 仅接受无浏览器来源、无访客身份且有 X-Probe 请求头的 POST。请求头标记本身没有认证能力。更改站点访问策略前先停用服务。
+- /probe 请求一次小米扫码票据并用随机内容验证存储与清理。仅 cn 可继续检查图片。mismatch 为明确非中国区，conflict 为冲突，unknown 为未确认，Worker 均停止。
+- /paths 分别访问 miothealth 登录入口和中国区查询接口，不提交身份信息。登录挑战和 401 只能证明可达。
+- 本机扫码使用上游 fetch_ticket 和 poll_result。明确区域不符立即终止。上游允许的未确认区域路径必须先核对账号和中国区当日步数接口，才能上传。密码不经过本站。
+- /enroll 仅接受独立短期传输密钥加密的授权包，有效时间 60 秒。Worker 重新验证账号与健康会话，仅在存储为空时新增。授权属于高敏感的小米登录态，不能认为平台已将其限为只读。仅在本人授权的验证窗口启用传输密钥，结束后移除并重新部署。
+- /verify 独立读取加密授权，重新换取会话，按对象版本条件更新轮换后的登录态。仅访问中国区，按北京时间查当日步数和非静息心率采样、近七天最新称重及同次体脂率。每类最多十页，缺终页或游标异常即停止。只返回可用性，不保存健康数据。需要核对数据准确性后才能用于日常同步。
+
+## 构建和测试
+
+Node 22 运行 node --test sites/worker.test.mjs。私有 Worker ESM 构建时按顺序拼接 cloud.mjs 和去除首行本地导入的 worker.mjs，保留 MIT 许可。R2 绑定 BUCKET，VAULT_KEY 和临时 ENROLL_KEY 为独立随机 32 字节的 Base64，由平台秘密管理。密钥丢失后需要重新授权。
+
+Mac 在项目虚拟环境安装锁定依赖，使用 swiftc sites/qr.swift -o .venv/mi-scan。通过关闭回显的受控 stdin 启动 PYTHONPATH=src .venv/bin/python sites/enroll.py，输入仅在内存生成，字段为 site、access、key。禁止手工在命令行或聊天粘贴登录态。关闭窗口取消，不自动重取票。
