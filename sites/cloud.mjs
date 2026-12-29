@@ -155,8 +155,14 @@ export function summary({steps,heart_rate,weight},start,now) {
     }
   }
   let total=0
-  for(const sources of buckets.values()) total+=Math.max(...sources.values())
-  return {steps:buckets.size?total:null,min,max,kg,fat,weighed}
+  const hourly=Array(24).fill(null)
+  for(const [bucket,sources] of buckets){
+    const hour=Math.floor((bucket*1800-start)/3600)
+    const n=Math.max(...sources.values())
+    hourly[hour]=(hourly[hour]??0)+n
+    total+=n
+  }
+  return {steps:buckets.size?total:null,min,max,kg,fat,weighed,hourly}
 }
 
 const record='private/authorization-v1'
@@ -183,12 +189,12 @@ async function metrics(session,cnRead) {
   const steps=await read(session,'steps',start,start+86399,cnRead)
   const heart_rate=await read(session,'heart_rate',start,start+86399,cnRead)
   const weight=await read(session,'weight',start-6*86400,start+86399,cnRead)
-  return summary({steps,heart_rate,weight},start,now)
+  return {...summary({steps,heart_rate,weight},start,now),now}
 }
 
 // Only a service request through the owner-private gateway can reach here.
 // An import additionally needs an authenticated, short-lived enrollment envelope.
-export async function verify(req,env,agent,login,cnRead) {
+export async function verify(req,env,agent,login,cnRead,details=false) {
   let stage='vault'
   try {
     const stored=await env.BUCKET.get(record)
@@ -215,6 +221,7 @@ export async function verify(req,env,agent,login,cnRead) {
     if(importing) return {state:'saved'}
     stage='read'
     const result=await metrics(session,cnRead)
+    if(details) return {state:'read',result}
     // Return availability only. No measurements, identifiers or session details.
     return {state:'read',steps:result.steps!==null,heart:result.min!==null,
       weight:result.kg!==null,fat:result.fat!==null}

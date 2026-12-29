@@ -4,7 +4,7 @@
 
 ## 操作边界
 
-- 网关必须校验服务凭证。Worker 仅接受无浏览器来源、无访客身份且有 X-Probe 请求头的 POST。请求头标记本身没有认证能力。更改站点访问策略前先停用服务。
+- 网关必须校验服务凭证。诊断与导入路径仅接受无浏览器来源、无访客身份且有 X-Probe 请求头的 POST。请求头标记本身没有认证能力。更改站点访问策略前先停用服务。
 - /probe 请求一次小米扫码票据并用随机内容验证存储与清理。仅 cn 可继续检查图片。mismatch 为明确非中国区，conflict 为冲突，unknown 为未确认，Worker 均停止。
 - /paths 分别访问 miothealth 登录入口和中国区查询接口，不提交身份信息。登录挑战和 401 只能证明可达。
 - 本机扫码使用上游 fetch_ticket 和 poll_result。明确区域不符立即终止。上游允许的未确认区域路径必须先核对账号和中国区当日步数接口，才能上传。密码不经过本站。
@@ -13,6 +13,14 @@
 
 ## 构建和测试
 
-Node 22 运行 node --test sites/worker.test.mjs。私有 Worker ESM 构建时按顺序拼接 cloud.mjs 和去除首行本地导入的 worker.mjs，保留 MIT 许可。R2 绑定 BUCKET，VAULT_KEY 和临时 ENROLL_KEY 为独立随机 32 字节的 Base64，由平台秘密管理。密钥丢失后需要重新授权。
+Node 22 运行 node --test sites/worker.test.mjs。私有 Worker ESM 构建时按顺序拼接 cloud.mjs、dashboard.mjs 和去除前两行本地导入的 live.mjs（首次授权时才使用 worker.mjs），保留 MIT 许可。R2 绑定 BUCKET，VAULT_KEY 和临时 ENROLL_KEY 为独立随机 32 字节的 Base64，由平台秘密管理。密钥丢失后需要重新授权。
 
 Mac 在项目虚拟环境安装锁定依赖，使用 swiftc sites/qr.swift -o .venv/mi-scan。通过关闭回显的受控 stdin 启动 PYTHONPATH=src .venv/bin/python sites/enroll.py，输入仅在内存生成，字段为 site、access、key。禁止手工在命令行或聊天粘贴登录态。关闭窗口取消，不自动重取票。
+
+## 私有看板和只读 MCP
+
+部署时声明 mcp 能力。平台站点保持仅站主访问，将经验证的站主邮箱作为服务端 OWNER_EMAIL 秘密。仅在平台注入访客标识且邮箱匹配时允许读取。日常构建始终禁止 /probe、/paths、/enroll。
+
+- 首页只提供界面，同源 POST /summary 读取本日汇总和分小时步数，明确区分测量时间和查询时间。网页不写入浏览器存储，不请求第三方资源。
+- POST /mcp 只提供 read_daily_health，无参数，仅返回当日步数和心率范围、近七日最新一次称重和同次体脂率及测量时间。无数据时返回 null。只读指对小米及业务记录不写入，登录态轮换仍要保存在加密存储。
+- 不自动刷新、不后台同步。上游风控或授权失效时停止，不更换区域、自动切换来源或补造指标。

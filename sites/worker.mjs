@@ -1,5 +1,5 @@
 import {verify} from './cloud.mjs'
-// Derived from the upstream QR flow. No login poll or user data in this probe.
+import {dashboard} from './dashboard.mjs'
 const headers = {'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff',
   'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'"}
 const agent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
@@ -95,6 +95,9 @@ export async function checkPaths() {
 
 export default {
   async fetch(req,env) {
+    if (['/','/summary','/mcp'].includes(new URL(req.url).pathname))
+      return dashboard(req,env,async()=> (await verify(req,env,agent,login,cnRead,true)).result)
+    if (new URL(req.url).pathname!=='/verify' && !env.ENROLL_KEY) return respond({},404)
     if (req.method !== 'POST' || !['/paths','/probe','/enroll','/verify'].includes(new URL(req.url).pathname) ||
         req.headers.has('origin') || req.headers.has('oai-authenticated-user-id') ||
         req.headers.get('X-Probe') !== '1')

@@ -11,7 +11,7 @@ test('only a consistent CN ticket passes',()=>{
 })
 test('browser and unmarked calls cannot trigger the service probe',async()=>{
   for(const headers of [{},{'X-Probe':'1',Origin:'https://example.org'},{'X-Probe':'1','oai-authenticated-user-id':'test'}]){
-    const response=await worker.fetch(new Request('https://example.org/probe',{method:'POST',headers}),{})
+    const response=await worker.fetch(new Request('https://example.org/probe',{method:'POST',headers}),{ENROLL_KEY:'test'})
     assert.equal(response.status,403)
   }
 })
@@ -21,7 +21,7 @@ test('preflight outputs only coarse status and never follows a redirect',async t
     calls.push({url,opts})
     return Response.json({_sign:'hidden',code:2,message:'private'},{status:calls.length===1?200:401})
   })
-  const response=await worker.fetch(new Request('https://example.org/paths',{method:'POST',headers:{'X-Probe':'1'}}),{})
+  const response=await worker.fetch(new Request('https://example.org/paths',{method:'POST',headers:{'X-Probe':'1'}}),{ENROLL_KEY:'test'})
   assert.deepEqual(await response.json(),{account:{http:200,code:2,challenge:true},healthCN:{http:401,code:2}})
   assert.equal(calls.length,2)
   for(const {opts} of calls) {
@@ -47,7 +47,7 @@ test('Shanghai midnight and empty data',()=>{
   const midnight=Date.parse('2026-12-29T00:00:00+08:00')
   assert.equal(shanghai(midnight),midnight/1000)
   assert.equal(shanghai(midnight-1),midnight/1000-86400)
-  assert.ok(Object.values(summary({steps:[],heart_rate:[],weight:[]},0,0)).every(x=>x===null))
+  assert.ok(Object.values(summary({steps:[],heart_rate:[],weight:[]},0,0)).flat().every(x=>x===null))
 })
 test('require explicit end of pagination',async()=>{
   await assert.rejects(pages(async()=>({data_list:[]})))
@@ -106,4 +106,35 @@ test('one enrollment, conditional vault, fresh exchange and three empty reads',a
   env.VAULT_KEY=env.ENROLL_KEY
   assert.deepEqual(await run(req),{state:'vault-failed'})
   assert.equal(mock.mock.callCount(),8)
+})
+
+import {dashboard,shell} from './dashboard.mjs'
+test('dashboard and MCP require owner, discovery is read-only',async()=>{
+  const env={OWNER_EMAIL:'owner@example.org'}
+  const owner={'oai-authenticated-user-id':'test','oai-authenticated-user-email':env.OWNER_EMAIL}
+  let calls=0
+  const load=async()=>{calls++;return null}
+  const call=(method,headers={},params={})=>dashboard(new Request('https://example.org/mcp',{method:'POST',headers,
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})}),env,load).then(r=>r.json())
+  assert.equal((await call('tools/list')).result.tools[0].annotations.readOnlyHint,true)
+  assert.equal((await call('server/discover')).result.supportedVersions[0],'2026-07-28')
+  const name='read_daily_health'
+  assert.equal((await call('tools/call',{},{name})).error.code,-32001)
+  assert.equal((await call('tools/call',owner,{name:'write'})).error.code,-32602)
+  assert.equal((await dashboard(new Request('https://example.org/'),env,load)).status,403)
+  assert.equal((await dashboard(new Request('https://example.org/summary',{method:'POST',headers:owner}),env,load)).status,404)
+  assert.equal(calls,0)
+  assert.ok((await call('tools/call',owner,{name})).result.isError)
+  assert.equal(calls,1)
+  const page=await shell().text()
+  assert.doesNotMatch(page,/OWNER_EMAIL|passToken|VAULT_KEY|example.org/)
+  new Function(page.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1])
+})
+
+import live from './live.mjs'
+test('daily deployment rejects setup routes even with an old environment',async()=>{
+  for(const route of ['enroll','paths','probe']){
+    const res=await live.fetch(new Request('https://example.org/'+route,{method:'POST',headers:{'X-Probe':'1'}}),{ENROLL_KEY:'fixture'})
+    assert.equal(res.status,404)
+  }
 })
