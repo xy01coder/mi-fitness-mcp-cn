@@ -1,3 +1,4 @@
+import {queryHealth} from './health.mjs'
 import {verify} from './cloud.mjs'
 import {dashboard} from './dashboard.mjs'
 
@@ -13,7 +14,13 @@ export default {
       const state=await verify(req,env,agent,login,cnRead)
       return Response.json({...state,ownerConfigured:!!env.OWNER_EMAIL},{headers:{'Cache-Control':'no-store'}})
     }
-    if(!['/','/summary','/mcp'].includes(route)) return new Response(null,{status:404})
-    return dashboard(req,env,async()=> (await verify(req,env,agent,login,cnRead,true)).result)
+    if(!['/','/summary','/mcp','/health'].includes(route)) return new Response(null,{status:404})
+    return dashboard(req,env,async q=>{
+      const response=await verify(req,env,agent,login,cnRead,q?read=>queryHealth(read,q):true)
+      if(response.result)return response.result
+      if(/^(login-rejected|identity|.*-http-40[13])$/.test(response.state))throw Error('auth')
+      if(['limit','page','cursor'].includes(response.state))throw Error('pagination')
+      throw Error('unavailable')
+    })
   }
 }

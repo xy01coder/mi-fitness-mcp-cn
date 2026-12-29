@@ -28,9 +28,9 @@ export function wire(key,data) {
   }
   return out
 }
-export async function signedForm(secret,nonce,payload) {
+export async function signedForm(secret,nonce,payload,endpoint=path) {
   const key=await digest('SHA-256',new Uint8Array([...secret,...nonce]))
-  const sign=async fields=>base64(await digest('SHA-1',enc.encode('POST&'+path+'&'+fields+'&'+base64(key))))
+  const sign=async fields=>base64(await digest('SHA-1',enc.encode('POST&'+endpoint+'&'+fields+'&'+base64(key))))
   const encrypt=text=>base64(wire(key,enc.encode(text)))
   const plain=JSON.stringify(payload)
   const data=encrypt(plain)
@@ -99,17 +99,19 @@ export async function pages(request) {
   throw new Stop('limit')
 }
 
-async function read(session,key,start,end,cnRead) {
+export async function read(session,key,start,end,cnRead) {
+  const sport=key==='workouts'
+  const endpoint=sport?'/app/v1/data/get_sport_records_by_time':path
   return pages(async cursor=>{
     const nonce=crypto.getRandomValues(new Uint8Array(12))
     new DataView(nonce.buffer).setUint32(8,Math.floor(Date.now()/60000))
-    const payload={start_time:start,end_time:end,key,next_key:cursor}
-    const signed=await signedForm(session.secret,nonce,payload)
-    const response=await call(cnRead,{method:'POST',body:signed.form.toString(),
+    const payload={start_time:start,end_time:end,...(sport?{limit:50}:{key}),next_key:cursor}
+    const signed=await signedForm(session.secret,nonce,payload,endpoint)
+    const response=await call(new URL(endpoint,cnRead).href,{method:'POST',body:signed.form.toString(),
       headers:{Cookie:session.cookie,'User-Agent':session.agent,'Content-Type':'application/x-www-form-urlencoded'}},key)
     const body=JSON.parse(dec.decode(wire(signed.key,bytes(await response.text()))))
     requireOk(body?.code===0,key+'-rejected')
-    return body.result
+    return sport?{...body.result,data_list:body.result?.sport_records}:body.result
   })
 }
 function number(v) {
@@ -220,7 +222,9 @@ export async function verify(req,env,agent,login,cnRead,details=false) {
     }
     if(importing) return {state:'saved'}
     stage='read'
-    const result=await metrics(session,cnRead)
+    const result=typeof details==='function'
+      ? await details((key,start,end)=>read(session,key,start,end,cnRead))
+      : await metrics(session,cnRead)
     if(details) return {state:'read',result}
     // Return availability only. No measurements, identifiers or session details.
     return {state:'read',steps:result.steps!==null,heart:result.min!==null,

@@ -42,3 +42,9 @@
 2. 原生网页仅允许网关注入的站主身份，读取要求同源 POST 和专用请求头。MCP 发现不含私人数据，调用逐次校验站主。诊断与授权工具不打入网页。不得放宽区域校验、公开站点或将凭证带入 Git、日志和浏览器。
 3. 从最新 sites-adapter 建临时分支，PR 经独立审查与测试后合并。发布另需明确授权，先记录现有私有版本和绑定，使用稳定分支构建，核对匿名拒绝、站主加载、MCP 新旧工具及原自动化。异常立即切回前一已验收 Worker 版本，保留原绑定和加密对象，核验原四项。禁止用重新导入覆盖授权。
 4. 更新时 main 只跟随 upstream/main。比较 adapters、services、api、mcp_queries、web_assets 和 tests 的变化，临时分支选择性引入，复查字段、单位、依赖和隐私，重跑验收。区分合并、部署和定时实跑。
+
+## 查询契约
+
+- 保留原站主网关及 MCP 协议版本。新增 POST /health（同源、X-Read 为 range）与只读工具 read_health_range 共用参数和结果。category 为表中八类之一或 daily，start_date 和 end_date 为 YYYY-MM-DD，offset 可选，默认 0。例子见 sites/health.test.mjs。
+- rows 按日期递增，total 是本次查询的总数，单页 400 行，next_offset 为 null 表示结束。每次都会重新读取，迟到上传可能改变分页，应按较小日期范围重查。queried_at 是查询时间，measured_at 和 timestamp 才是测量时间。daily.counts 是每类规范化行数；缺测值不补 0。单类格式错误记录在 unavailable，分页和网络错误中止。睡眠重叠保留较长会话，标记排除数，缺少清醒证据与分期时不推算净睡。
+- 时间窗口内有效日等权统计活动、压力、静息心率等。普通心率与静息样本分离。activity 的 sample_minutes 是获选来源有记录的不同分钟数。睡眠明细含每段分钟，不含原始载荷。异常事件仅供查看。
