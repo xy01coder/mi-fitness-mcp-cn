@@ -6,15 +6,16 @@ const routes={'/api/activity-samples':'activity','/api/heart-rate':'heart','/api
   '/api/sleep':'sleep','/api/workouts':'workouts','/api/spo2':'spo2','/api/stress':'stress','/api/abnormal-heart-beat':'events'}
 const cache=new Map()
 const unavailable=new Set()
-let chain=Promise.resolve(),generation=0
+let chain=Promise.resolve(),generation=0,failure=null
 const status=text=>document.getElementById('status').textContent=text
-export function reset(){cache.clear();unavailable.clear();generation++}
+export function reset(){cache.clear();unavailable.clear();failure=null;generation++}
 // The overview and trends already share the same in-memory daily rows.
 export function seedCache(){}
 async function fetchWindow(category,start_date,end_date,epoch){
   const body={category,start_date,end_date},rows=[]
   do{
     if(epoch!==generation)throw Error('已切换日期')
+    if(failure)throw failure
     status('正在读取 '+start_date+' 至 '+end_date+' …')
     const response=await fetch('/health',{method:'POST',cache:'no-store',redirect:'error',
       headers:{'X-Read':'range','Content-Type':'application/json'},body:JSON.stringify(body)})
@@ -32,7 +33,7 @@ function windowRows(category,start,end,epoch){
   const key=[category,start,end].join('/')
   if(!cache.has(key)){
     const task=chain.then(()=>fetchWindow(category,start,end,epoch))
-    chain=task.catch(()=>{if(epoch===generation)cache.delete(key)})
+    chain=task.catch(error=>{if(epoch===generation)failure??=error})
     cache.set(key,task)
   }
   return cache.get(key)

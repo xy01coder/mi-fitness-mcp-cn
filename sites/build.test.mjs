@@ -72,3 +72,41 @@ test('built Worker routes signed sport pages and original daily query through is
   assert.deepEqual([daily.steps,daily.heart_rate_min_bpm,daily.weight_kg,daily.body_fat_percent],[123,70,60,22])
   assert.deepEqual(seen,['workouts','workouts','steps','heart_rate','weight'])
 })
+
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join,dirname} from 'node:path'
+import {pathToFileURL} from 'node:url'
+function clientModules(t){
+  const root=mkdtempSync(join(tmpdir(),'sites-ui-'))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  writeFileSync(join(root,'package.json'),'{"type":"module"}')
+  for(const [name,code] of Object.entries(assets())){
+    const file=join(root,name)
+    mkdirSync(dirname(file),{recursive:true})
+    writeFileSync(file,code)
+  }
+  return file=>import(pathToFileURL(join(root,file)).href)
+}
+test('queued reads stop on first error until explicit refresh',async t=>{
+  const api=await clientModules(t)('lib/api.js')
+  const el={}
+  globalThis.document={getElementById:()=>el}
+  t.after(()=>delete globalThis.document)
+  const mock=t.mock.method(globalThis,'fetch',async()=>Response.json({error:'认证失败'},{status:503}))
+  const results=await Promise.all([api.get('/api/sleep'),api.get('/api/sleep-summary')])
+  assert.ok(results.every(r=>!r.ok&&r.error==='认证失败'))
+  assert.equal(el.textContent,'认证失败')
+  assert.equal(mock.mock.callCount(),1)
+  api.reset()
+  await api.get('/api/summary')
+  assert.equal(mock.mock.callCount(),2)
+})
+test('metric series retain explicit zero and omit missing days in day and week averages',async t=>{
+  const stats=await clientModules(t)('lib/stats.js')
+  const days=[0,null,60].map((steps,i)=>({date:'2025-01-0'+(i+1),steps}))
+  assert.equal(stats.series(days,'steps','week','avg').data[0].value,30)
+  assert.equal(stats.series(days,'steps','week','sum').data[0].value,60)
+  assert.equal(stats.series(days,'steps').evidence.coverage.missing_days,1)
+  assert.equal(stats.series(days,'steps').data[0].value,0)
+})

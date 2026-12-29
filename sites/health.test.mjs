@@ -94,3 +94,13 @@ test('overlap across midnight uses padded dates consistently',async()=>{
   assert.deepEqual(both.rows.map(r=>r.total_sleep_minutes),[null,75])
   for(const r of both.rows)assert.deepEqual((await queryHealth(read,{...q,start_date:r.date,end_date:r.date})).rows[0],r)
 })
+test('optional metadata cannot break the four scheduled metrics',()=>{
+  const daily=summary({steps:[row({steps:12,calories:'--'})],heart_rate:[row({bpm:88,type:'na'})],
+    weight:[row({weight:67,body_fat_rate:23,muscle_rate:'na',bmi:'--'})]},start,start+1)
+  assert.deepEqual([daily.steps,daily.min,daily.max,daily.kg,daily.fat],[12,88,88,67,23])
+})
+test('future sleep cannot suppress a finished session',async()=>{
+  const sleep=[row({bedtime:start,awake_duration:0},start+3600),row({bedtime:start+500,awake_duration:0},start+6500)]
+  const result=await queryHealth(async k=>k==='sleep'?sleep:[],{...q,end_date:q.start_date},start+4100)
+  assert.equal(result.rows[0].total_sleep_minutes,60)
+})

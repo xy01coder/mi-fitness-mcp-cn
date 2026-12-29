@@ -157,14 +157,14 @@ function measurement(key,r,v,t){
     }
   }
 }
-export function normalize(category,raw,start,end){
+export function normalize(category,raw,start,end,now=Math.floor(Date.now()/1000)){
   if(category==='activity')return activity(raw,start,end)
   const rows=new Map()
   for(const key of domains[category])for(const [r,v] of decoded(raw[key])){
     const t=seconds(({sleep:v.wake_up_time||v.device_wake_up_time||v.out_bed_timestamp,
       workouts:v.start_time,abnormal_heart_beat:v.start_time,resting_heart_rate:v.date_time,
       spo2:v.time,stress:v.time})[key]||r.time)
-    if(category==='sleep'?(t<start-day||t>end+day):(t<start||t>end))continue
+    if(category==='sleep'?(t<start-day||t>end+day||t>now):(t<start||t>end))continue
     const row=measurement(key,r,v,t)
     if(!row)continue
     const id=key+':'+(row.sleep_id??t)+':'+(row.activity_type??'')
@@ -231,7 +231,7 @@ export async function queryHealth(read,q,now=Math.floor(Date.now()/1000)){
       raw[key]=await read(key,key==='sleep'?start-day:start,Math.min(now,key==='sleep'?end+2*day:end))
     }
     try{
-      rows=normalize(category,raw,start,Math.min(now,end))
+      rows=normalize(category,raw,start,Math.min(now,end),now)
       if(daily)groups[category]=Map.groupBy(rows,r=>r.date)
     }catch(error){
       // Only isolate malformed records. Transport failures propagate above.

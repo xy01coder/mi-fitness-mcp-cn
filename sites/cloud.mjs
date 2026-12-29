@@ -115,7 +115,20 @@ export async function read(session,key,start,end,cnRead) {
     return sport?{...body.result,data_list:body.result?.sport_records}:body.result
   })
 }
-export function summary({steps,heart_rate,weight},start,now) {
+// Keep the scheduled query independent of schema changes in optional fields.
+function dailyFields(rows,keys){
+  return rows.map(row=>{
+    if(!row.value)return row
+    const value=typeof row.value==='string'?JSON.parse(row.value):row.value
+    if(value===null)return {...row,value:null}
+    requireOk(typeof value==='object'&&!Array.isArray(value))
+    return {...row,value:Object.fromEntries(keys.map(k=>[k,value[k]]))}
+  })
+}
+export function summary(raw,start,now) {
+  const steps=dailyFields(raw.steps,['steps','time'])
+  const heart_rate=dailyFields(raw.heart_rate,['bpm'])
+  const weight=dailyFields(raw.weight,['weight','body_fat_rate'])
   const buckets=normalize('activity',{steps,calories:[]},start,now)
   const heart=normalize('heart',{heart_rate,resting_heart_rate:[]},start,now)
   const body=normalize('body',{weight},start-6*86400,now).at(-1)
