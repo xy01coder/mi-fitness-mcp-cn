@@ -1,6 +1,6 @@
 import {html,mount} from './lib/dom.js'
 import {num,todayStr} from './lib/format.js'
-import {get} from './lib/api.js'
+import {get,reset} from './lib/api.js'
 import {hydrate} from './annual-view.js'
 
 const $=s=>document.querySelector(s)
@@ -65,6 +65,7 @@ function render(days,year){
 $('#read').onclick=async()=>{
   if(!$('#year').reportValidity())return
   const year=$('#year').valueAsNumber
+  reset()
   $('#read').disabled=$('#year').disabled=true
   const r=await get('/api/annual-report',{start_date:year+'-01-01',end_date:year===current?todayStr():year+'-12-31'})
   if(r.ok)render(r.data,year)
