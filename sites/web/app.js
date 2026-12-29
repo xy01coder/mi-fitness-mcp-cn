@@ -55,7 +55,7 @@ $('#tools').onclick=e=>{
       $('#'+k).min='1970-01-02'
     }
     $('dialog').showModal()
-  }else{range(p);reset();show()}
+  }else{range(p);reset(false);show()}
 }
 $('#cancel').onclick=()=>$('dialog').close()
 $('form').onsubmit=e=>{
@@ -64,7 +64,7 @@ $('form').onsubmit=e=>{
   if(start>end||daysBetween(start,end)>365){alert('请选择起止顺序正确且不超过 366 天的日期范围。');return}
   range('custom',start,end)
   $('dialog').close()
-  reset()
+  reset(false)
   show()
 }
 $('#refresh').onclick=()=>{

@@ -110,3 +110,74 @@ test('metric series retain explicit zero and omit missing days in day and week a
   assert.equal(stats.series(days,'steps').evidence.coverage.missing_days,1)
   assert.equal(stats.series(days,'steps').data[0].value,0)
 })
+
+test('Shanghai day cache shares overlapping ranges, expires in tiers and clears on refresh',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-05-01T16:30:00Z')})
+  const api=await clientModules(t)('lib/api.js')
+  const el={}
+  globalThis.document={getElementById:()=>el}
+  t.after(()=>delete globalThis.document)
+  const calls=[]
+  t.mock.method(globalThis,'fetch',async(_,opts)=>{
+    const {category,start_date,end_date}=JSON.parse(opts.body)
+    calls.push([category,start_date,end_date])
+    const rows=[]
+    for(let i=Date.parse(start_date);i<=Date.parse(end_date);i+=86400000)
+      rows.push({date:new Date(i).toISOString().slice(0,10),steps:0})
+    return Response.json({rows,unavailable:[],queried_at:'2026-05-02T00:30:00+08:00'})
+  })
+  const read=start_date=>api.get('/api/annual-report',{start_date,end_date:'2026-05-02'})
+  const seven=()=>read('2026-04-26')
+  const first=await seven()
+  assert.equal(first.data.length,7)
+  api.reset(false)
+  const month=await read('2026-04-03')
+  assert.equal(month.data.length,30)
+  assert.deepEqual(month.data.slice(-7),first.data)
+  assert.deepEqual(calls.map(c=>c.slice(1)),[['2026-04-26','2026-05-02'],['2026-04-19','2026-04-25'],
+    ['2026-04-12','2026-04-18'],['2026-04-05','2026-04-11'],['2026-04-03','2026-04-04']])
+  api.reset(false)
+  assert.deepEqual(await seven(),first)
+  assert.match(el.textContent,/复用 7 天/)
+  assert.equal(calls.length,5)
+  t.mock.timers.tick(20000)
+  await Promise.all([seven(),seven()])
+  assert.equal(calls.length,6)
+  assert.deepEqual(calls.at(-1).slice(1),['2026-05-02','2026-05-02'])
+  t.mock.timers.tick(280000)
+  await seven()
+  assert.deepEqual(calls.at(-1).slice(1),['2026-04-30','2026-05-02'])
+  api.reset()
+  await seven()
+  assert.deepEqual(calls.at(-1),calls[0])
+  t.mock.timers.tick(1800000)
+  await seven()
+  assert.equal(calls.length,9)
+  assert.deepEqual(calls.at(-1),calls[0])
+})
+test('invalidated, partial and incomplete pages never poison subsequent ranges',async t=>{
+  const api=await clientModules(t)('lib/api.js')
+  globalThis.document={getElementById:()=>({})}
+  t.after(()=>delete globalThis.document)
+  let release,started
+  const ready=new Promise(r=>{started=r})
+  let n=0
+  t.mock.method(globalThis,'fetch',async()=>{
+    n++
+    if(n===1)await new Promise(r=>{release=r;started()})
+    if(n===4)return Response.json({error:'失败'},{status:503})
+    return Response.json({rows:[],queried_at:'2026-01-01T01:01:01+08:00',unavailable:n===2?['heart']:[],next_offset:n===3?400:null})
+  })
+  const read=()=>api.get('/api/annual-report')
+  const pending=read()
+  await ready
+  api.reset(false)
+  release()
+  assert.equal((await pending).ok,false)
+  assert.equal((await read()).ok,true)
+  assert.equal((await read()).ok,false)
+  api.reset(false)
+  await read()
+  await read()
+  assert.equal(n,5)
+})
