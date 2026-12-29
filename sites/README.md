@@ -1,4 +1,4 @@
-# 中国区只读验证
+# 中国区私有看板与只读 MCP
 
 基线为上游 v1.1.1 的认证和健康云适配器。只在 Sites 仅限站主访问的网关后运行。私有部署目录和公开代码分离。禁止将站点身份、服务密钥、登录态、二维码、原始响应或个人数据放入源码或日志。
 
@@ -13,7 +13,7 @@
 
 ## 构建和测试
 
-Node 22 运行 node --test sites/worker.test.mjs。私有 Worker ESM 构建时按顺序拼接 cloud.mjs、dashboard.mjs 和去除前两行本地导入的 live.mjs（首次授权时才使用 worker.mjs），保留 MIT 许可。R2 绑定 BUCKET，VAULT_KEY 和临时 ENROLL_KEY 为独立随机 32 字节的 Base64，由平台秘密管理。密钥丢失后需要重新授权。
+使用 Node 22，运行 `node --test sites/*.test.mjs`。使用 `mkdir -p dist && node sites/build.mjs > dist/worker.mjs && node --check dist/worker.mjs` 构建日常单文件 Worker，含本地网页资源与许可。不要手工拼接模块或发布测试入口。R2 绑定 BUCKET，VAULT_KEY 和临时 ENROLL_KEY 为独立随机 32 字节的 Base64，由平台秘密管理。密钥丢失后需要重新授权。
 
 Mac 在项目虚拟环境安装锁定依赖，使用 swiftc sites/qr.swift -o .venv/mi-scan。通过关闭回显的受控 stdin 启动 PYTHONPATH=src .venv/bin/python sites/enroll.py，输入仅在内存生成，字段为 site、access、key。禁止手工在命令行或聊天粘贴登录态。关闭窗口取消，不自动重取票。
 
@@ -22,5 +22,8 @@ Mac 在项目虚拟环境安装锁定依赖，使用 swiftc sites/qr.swift -o .v
 部署时声明 mcp 能力。平台站点保持仅站主访问，将经验证的站主邮箱作为服务端 OWNER_EMAIL 秘密。仅在平台注入访客标识且邮箱匹配时允许读取。日常构建始终禁止 /probe、/paths、/enroll。
 
 - 首页只提供界面，同源 POST /summary 读取本日汇总和分小时步数，明确区分测量时间和查询时间。网页不写入浏览器存储，不请求第三方资源。
-- POST /mcp 只提供 read_daily_health，无参数，仅返回当日步数和心率范围、近七日最新一次称重和同次体脂率及测量时间。无数据时返回 null。只读指对小米及业务记录不写入，登录态轮换仍要保存在加密存储。
+- POST /mcp 保留 read_daily_health，无参数，仅返回当日步数和心率范围、近七日最新一次称重和同次体脂率及测量时间。无数据时返回 null。只读指对小米及业务记录不写入，登录态轮换仍要保存在加密存储。
 - 不自动刷新、不后台同步。上游风控或授权失效时停止，不更换区域、自动切换来源或补造指标。
+
+- /dashboard/ 复用上游五个查询页面和年度浏览。POST /health 与 MCP read_health_range 共用日期与分类白名单。无文件下载。
+- 本地执行 `node sites/preview.mjs` 仅在回环地址生成合成数据，按 Ctrl+C 停止。此预览模拟站主，禁止对外转发。详见[移植维护文档](../docs/SITES_PORT.md)。

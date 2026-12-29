@@ -1,3 +1,4 @@
+import {normalize} from './health.mjs'
 // Wire format from MiFitnessCloudAdapter. Only use the legacy cipher for
 // Xiaomi protocol interoperability inside TLS, never for our own storage.
 const enc = new TextEncoder()
@@ -28,9 +29,9 @@ export function wire(key,data) {
   }
   return out
 }
-export async function signedForm(secret,nonce,payload) {
+export async function signedForm(secret,nonce,payload,endpoint=path) {
   const key=await digest('SHA-256',new Uint8Array([...secret,...nonce]))
-  const sign=async fields=>base64(await digest('SHA-1',enc.encode('POST&'+path+'&'+fields+'&'+base64(key))))
+  const sign=async fields=>base64(await digest('SHA-1',enc.encode('POST&'+endpoint+'&'+fields+'&'+base64(key))))
   const encrypt=text=>base64(wire(key,enc.encode(text)))
   const plain=JSON.stringify(payload)
   const data=encrypt(plain)
@@ -99,70 +100,52 @@ export async function pages(request) {
   throw new Stop('limit')
 }
 
-async function read(session,key,start,end,cnRead) {
+export async function read(session,key,start,end,cnRead) {
+  const sport=key==='workouts'
+  const endpoint=sport?'/app/v1/data/get_sport_records_by_time':path
   return pages(async cursor=>{
     const nonce=crypto.getRandomValues(new Uint8Array(12))
     new DataView(nonce.buffer).setUint32(8,Math.floor(Date.now()/60000))
-    const payload={start_time:start,end_time:end,key,next_key:cursor}
-    const signed=await signedForm(session.secret,nonce,payload)
-    const response=await call(cnRead,{method:'POST',body:signed.form.toString(),
+    const payload={start_time:start,end_time:end,...(sport?{limit:50}:{key}),next_key:cursor}
+    const signed=await signedForm(session.secret,nonce,payload,endpoint)
+    const response=await call(new URL(endpoint,cnRead).href,{method:'POST',body:signed.form.toString(),
       headers:{Cookie:session.cookie,'User-Agent':session.agent,'Content-Type':'application/x-www-form-urlencoded'}},key)
     const body=JSON.parse(dec.decode(wire(signed.key,bytes(await response.text()))))
     requireOk(body?.code===0,key+'-rejected')
-    return body.result
+    return sport?{...body.result,data_list:body.result?.sport_records}:body.result
   })
 }
-function number(v) {
-  if(v==null || v==='') return null
-  requireOk(typeof v==='number'|| typeof v==='string' && /^-?\d+(\.\d+)?$/.test(v))
-  requireOk(Number.isFinite(Number(v)))
-  return Number(v)
+// Keep the scheduled query independent of schema changes in optional fields.
+function dailyFields(rows,keys){
+  return rows.map(row=>{
+    if(!row.value)return row
+    const value=typeof row.value==='string'?JSON.parse(row.value):row.value
+    if(value===null)return {...row,value:null}
+    requireOk(typeof value==='object'&&!Array.isArray(value))
+    return {...row,value:Object.fromEntries(keys.map(k=>[k,value[k]]))}
+  })
 }
-export function summary({steps,heart_rate,weight},start,now) {
-  const buckets=new Map()
-  let min=null,max=null,kg=null,fat=null,weighed=null
-  for(const list of [steps,heart_rate,weight]){
-    for(const row of list){
-      if(row.value==null || row.value==='') continue
-      const value=typeof row.value==='string'?JSON.parse(row.value):row.value
-      if(value===null) continue
-      requireOk(typeof value==='object' && !Array.isArray(value))
-      const time=number(list===steps && value.time ? value.time : row.time)
-      requireOk(Number.isSafeInteger(time))
-      if(time>now || time<(list===weight?start-6*86400:start)) continue
-      if(list===steps){
-        const n=number(value.steps)
-        if(n===null || n<0) continue
-        requireOk(Number.isSafeInteger(n))
-        const id=Math.floor(time/1800),sid=String(row.sid||'')
-        if(!buckets.has(id)) buckets.set(id,new Map())
-        const sources=buckets.get(id)
-        sources.set(sid,(sources.get(sid)||0)+n)
-      } else if(list===heart_rate){
-        const bpm=number(value.bpm)
-        if(!(bpm>0)) continue
-        requireOk(Number.isInteger(bpm))
-        min=Math.min(min??bpm,bpm)
-        max=Math.max(max??bpm,bpm)
-      } else {
-        const w=number(value.weight)
-        if(!(w>0) || time<=weighed) continue
-        weighed=time
-        kg=w
-        const f=number(value.body_fat_rate)
-        fat=f>0 && f<=100?f:null
-      }
-    }
-  }
-  let total=0
+export function summary(raw,start,now) {
+  const steps=dailyFields(raw.steps,['steps','time'])
+  const heart_rate=dailyFields(raw.heart_rate,['bpm'])
+  const weight=dailyFields(raw.weight,['weight','body_fat_rate'])
+  const buckets=normalize('activity',{steps,calories:[]},start,now)
+  const heart=normalize('heart',{heart_rate,resting_heart_rate:[]},start,now)
+  const body=normalize('body',{weight},start-6*86400,now).at(-1)
   const hourly=Array(24).fill(null)
-  for(const [bucket,sources] of buckets){
-    const hour=Math.floor((bucket*1800-start)/3600)
-    const n=Math.max(...sources.values())
-    hourly[hour]=(hourly[hour]??0)+n
-    total+=n
+  let total=null,min=null,max=null
+  for(const bucket of buckets){
+    if(bucket.steps==null)continue
+    const hour=Number(bucket.bucket_start.slice(11,13))
+    hourly[hour]=(hourly[hour]??0)+bucket.steps
+    total=(total??0)+bucket.steps
   }
-  return {steps:buckets.size?total:null,min,max,kg,fat,weighed,hourly}
+  for(const {bpm} of heart){
+    min=Math.min(min??bpm,bpm)
+    max=Math.max(max??bpm,bpm)
+  }
+  return {steps:total,min,max,kg:body?.weight_kg??null,fat:body?.body_fat_pct??null,
+    weighed:body?Date.parse(body.timestamp)/1000:null,hourly}
 }
 
 const record='private/authorization-v1'
@@ -220,7 +203,9 @@ export async function verify(req,env,agent,login,cnRead,details=false) {
     }
     if(importing) return {state:'saved'}
     stage='read'
-    const result=await metrics(session,cnRead)
+    const result=typeof details==='function'
+      ? await details((key,start,end)=>read(session,key,start,end,cnRead))
+      : await metrics(session,cnRead)
     if(details) return {state:'read',result}
     // Return availability only. No measurements, identifiers or session details.
     return {state:'read',steps:result.steps!==null,heart:result.min!==null,

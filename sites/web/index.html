@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="./logo.svg">
+<title>运动健康 · 私人看板</title>
+<link rel="stylesheet" href="./style.css">
+<script defer src="./chart.js"></script>
+<script type="module" src="./app.js"></script>
+</head>
+<body>
+<div class="app">
+<header class="mast">
+<a class="brand" href="#overview"><img src="./logo.svg" width="38" height="38" alt="">Mi Fitness</a>
+<nav class="dock glass" aria-label="主导航" style="--count:5"></nav>
+<div class="utilities">
+<a class="source" href="/">今日简报</a>
+<button class="topbar-theme glass" id="theme" aria-label="切换明暗主题"></button>
+</div>
+</header>
+<header class="topbar">
+<div class="page-title"><h1></h1><p id="dates"></p></div>
+<div class="topbar-tools" id="tools"></div>
+</header>
+<div class="card-head"><p id="status" class="muted" role="status"></p><button id="refresh" class="btn btn-sm">刷新</button></div>
+<main></main>
+<dialog class="dates glass">
+<form>
+<h2>自定义日期范围</h2>
+<label class="field">开始日期<input type="date" class="input" id="start" required></label>
+<label class="field">结束日期<input type="date" class="input" id="end" required></label>
+<div class="actions"><button type="button" class="btn" id="cancel">取消</button><button class="btn btn-primary">应用范围</button></div>
+</form>
+</dialog>
+</div>
+</body></html>

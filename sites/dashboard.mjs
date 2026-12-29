@@ -1,3 +1,4 @@
+import {domains,validQuery} from './health.mjs'
 const privateHeaders={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',
   'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'}
 const respond=(v,status=200)=>Response.json(v,{headers:privateHeaders,status})
@@ -13,6 +14,20 @@ function report(r){
 const tool={name:'read_daily_health',description:'只读查询小米运动健康。北京时间今日步数和心率范围，近七天最新一次体重与同次体脂率。称重以实际时间为准，不得把历史称重当作当天测量。缺项为 null。',
   inputSchema:{type:'object',properties:{},additionalProperties:false},
   annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:true}}
+const historyTool={
+  name:'read_health_range',description:'只读查询北京时间最多七天，daily 为每日统计，activity 半小时活动、heart 心率与静息、body 体成分、sleep 睡眠、workouts 运动、spo2 血氧、stress 压力、events 异常心跳。按 next_offset 继续，缺测为 null，unavailable 为未成功解析的类别。历史测量不得作为今日值。',
+  inputSchema:{type:'object',required:['category','start_date','end_date'],additionalProperties:false,
+    properties:{category:{type:'string',enum:['daily',...Object.keys(domains)]},
+      start_date:{type:'string',format:'date'},end_date:{type:'string',format:'date'},
+      offset:{type:'integer',minimum:0,maximum:1000000}}},
+  annotations:tool.annotations
+}
+async function safeLoad(load,args){
+  try{return {data:await load(args)}}catch(e){
+    return {error:e.message==='auth'?'小米认证失败，请本人检查授权。':
+      e.message==='pagination'?'分页未完成，请缩短日期范围重试。':unavailable}
+  }
+}
 const unavailable='暂时无法读取小米云。请稍后刷新，若持续失败请检查授权。'
 async function rpc(req,owner,load) {
   let msg
@@ -25,32 +40,48 @@ async function rpc(req,owner,load) {
   if(msg.method==='server/discover') return reply({supportedVersions:['2026-07-28'],capabilities})
   if(msg.method==='initialize') return reply({protocolVersion:'2025-06-18',serverInfo:{name:'daily-health',version:'1.0.0'},capabilities})
   if(msg.method==='notifications/initialized') return new Response(null,{status:202})
-  if(msg.method==='tools/list') return reply({tools:[tool]})
+  if(msg.method==='tools/list') return reply({tools:[tool,historyTool]})
   if(msg.method!=='tools/call') return error(-32601,'Method not found')
   if(!owner) return error(-32001,'Forbidden')
   const args=msg.params?.arguments??{}
-  if(msg.params?.name!==tool.name || typeof args!=='object'||Array.isArray(args)||Object.keys(args).length)
+  const range=msg.params?.name===historyTool.name
+  if(range?!validQuery(args):msg.params?.name!==tool.name||typeof args!=='object'||Array.isArray(args)||Object.keys(args).length)
     return error(-32602,'Invalid parameters')
-  const r=await load()
-  return reply({isError:!r,content:[{type:'text',text:r?JSON.stringify(report(r)):unavailable}]})
+  const {data,error:reason}=await safeLoad(load,range?args:undefined)
+  return reply({isError:!data,content:[{type:'text',text:data?JSON.stringify(range?data:report(data)):reason??unavailable}]})
 }
 
-export async function dashboard(req,env,load) {
+export async function dashboard(req,env,load,assets=null) {
   const {pathname,origin}=new URL(req.url)
   const owner=!!env.OWNER_EMAIL && !!req.headers.get('oai-authenticated-user-id') &&
     req.headers.get('oai-authenticated-user-email')?.toLowerCase()===env.OWNER_EMAIL
+  if(req.headers.has('origin')&&req.headers.get('origin')!==origin)return respond({},403)
   if(req.method==='POST' && pathname==='/mcp') return rpc(req,owner,load)
   if(!owner) return respond({error:'仅限站主访问'},403)
-  if(req.method==='GET' && pathname==='/') return shell()
+  if(req.method==='GET' && pathname==='/') return shell(!!assets)
+  if(assets && req.method==='GET' && pathname.startsWith('/dashboard/')){
+    const file=pathname.slice('/dashboard/'.length)||'index.html'
+    if(!Object.hasOwn(assets,file))return respond({},404)
+    const type={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'}[file.split('.').pop()]
+    return new Response(assets[file],{headers:{...privateHeaders,'Content-Type':type+'; charset=utf-8',
+      'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}})
+  }
+  if(req.method==='POST' && pathname==='/health' && req.headers.get('origin')===origin &&
+    req.headers.get('X-Read')==='range'){
+    const args=await req.json().catch(()=>null)
+    if(!validQuery(args))return respond({error:'日期或类别无效'},400)
+    const {data,error}=await safeLoad(load,args)
+    return data?respond(data):respond({error:error??unavailable},503)
+  }
   if(req.method==='POST' && pathname==='/summary' && req.headers.get('origin')===origin &&
      req.headers.get('X-Read')==='today'){
-    const r=await load()
-    return r?respond({...report(r),hourly:r.hourly}):respond({error:unavailable},503)
+    const {data:r,error}=await safeLoad(load)
+    return r?respond({...report(r),hourly:r.hourly}):respond({error:error??unavailable},503)
   }
   return respond({},404)
 }
 
-export function shell(){
+export function shell(full=false){
   const nonce=crypto.randomUUID().replaceAll('-','')
   return new Response(`<!doctype html><html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -71,7 +102,7 @@ section b{display:block;margin-top:.7rem}section h2{color:#496478}section>div:fi
 footer{flex-wrap:wrap}#status{margin-top:.4rem;color:#496478;font-size:.93rem}
 @media(max-width:740px){main{padding:1.5rem 1rem}section{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}section>div{padding:1.1rem}section>div:first-child{grid-column:1/-1}section b{font-size:2.05rem}article .row{gap:.4rem}article small{font-size:.86rem}svg{height:108px}}
 </style></head><body><main>
-<header><h1>今日运动健康</h1><button id="refresh">刷新</button></header>
+<header><h1>今日运动健康</h1>${full?'<a href="/dashboard/">完整看板</a>':''}<button id="refresh">刷新</button></header>
 <p id="status" role="status">正在读取小米云…</p>
 <article><div class="row"><h2>今日步数</h2><small id="detail">每小时步数</small></div>
 <b id="steps">—</b> 步
