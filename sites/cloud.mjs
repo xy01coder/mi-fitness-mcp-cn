@@ -103,7 +103,7 @@ export async function pages(request) {
 export async function read(session,key,start,end,cnRead) {
   const sport=key==='workouts'
   const endpoint=sport?'/app/v1/data/get_sport_records_by_time':path
-  return pages(async cursor=>{
+  async function fetchPage(cursor){
     const nonce=crypto.getRandomValues(new Uint8Array(12))
     new DataView(nonce.buffer).setUint32(8,Math.floor(Date.now()/60000))
     const payload={start_time:start,end_time:end,...(sport?{limit:50}:{key}),next_key:cursor}
@@ -113,6 +113,14 @@ export async function read(session,key,start,end,cnRead) {
     const body=JSON.parse(dec.decode(wire(signed.key,bytes(await response.text()))))
     requireOk(body?.code===0,key+'-rejected')
     return sport?{...body.result,data_list:body.result?.sport_records}:body.result
+  }
+  return pages(async cursor=>{
+    try{return await fetchPage(cursor)}
+    catch(error){
+      // Only retry a read timeout or a transient gateway failure. Sign anew.
+      if(error.name!=='TimeoutError'&&!(error instanceof Stop&&/-http-50[234]$/.test(error.message)))throw error
+      return fetchPage(cursor)
+    }
   })
 }
 // Keep the scheduled query independent of schema changes in optional fields.
@@ -211,6 +219,6 @@ export async function verify(req,env,agent,login,cnRead,details=false) {
     return {state:'read',steps:result.steps!==null,heart:result.min!==null,
       weight:result.kg!==null,fat:result.fat!==null}
   } catch(err) {
-    return {state:err instanceof Stop?err.message:stage+'-failed'}
+    return {state:err instanceof Stop?err.message:err.name==='TimeoutError'?stage+'-timeout':stage+'-failed'}
   }
 }

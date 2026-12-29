@@ -20,6 +20,11 @@ export default {
       if(response.result)return response.result
       if(/^(login-rejected|identity|.*-http-40[13])$/.test(response.state))throw Error('auth')
       if(['limit','page','cursor'].includes(response.state))throw Error('pagination')
+      if(response.state.endsWith('-timeout'))throw Error('timeout')
+      if(response.state.endsWith('-http-429'))throw Error('limited')
+      if(response.state==='conflict')throw Error('conflict')
+      if(/^(login-|session|exchange-)/.test(response.state))throw Error('exchange')
+      if(/^(read-|.*-http-|.*-rejected)/.test(response.state))throw Error('cloud')
       throw Error('unavailable')
     },typeof siteAssets==='undefined'?null:siteAssets)
   }
