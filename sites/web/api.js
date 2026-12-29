@@ -90,7 +90,7 @@ async function collect(category,start,end,epoch){
   const clock=s=>s.slice(5,19).replace('T',' ')
   times.sort()
   const span=times.length?clock(times[0])+(times.at(-1)!==times[0]?' 至 '+clock(times.at(-1)):''):''
-  status((hits?'复用 '+hits+' 天 · ':'')+'云端查询时间 '+span+
+  status('最近查询 '+start.slice(5)+' 至 '+end.slice(5)+' · '+(hits?'复用 '+hits+' 天 · ':'')+'云端查询时间 '+span+
     (unavailable.size?' · 部分类别解析失败，统计可能不全。'+[...unavailable].join('、'):' · 缺测显示为 —'))
   return parts.reverse().flat()
 }
